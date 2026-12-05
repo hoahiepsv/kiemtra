@@ -4,7 +4,7 @@ import { ExamConfig, DraftExam, Question } from '../types';
 import { fetchClientIp } from '../utils/ipService';
 import { formatStudentName, formatClassName } from '../utils/studentFormatting';
 import { isIpBlockedCheck, isIpOverSubmissionLimit, checkAndResetPeriodOnDevice } from '../utils/ipViolationService';
-import { checkLiveIpBlockedOnSheet, clearIpHistoryAndDeviceEntries } from '../utils/syncService';
+import { checkLiveIpBlockedOnSheet } from '../utils/syncService';
 import { checkExamDateStatus, getExamPeriodKey } from '../utils/examDateService';
 
 interface StudentStartFormProps {
@@ -19,6 +19,7 @@ interface StudentStartFormProps {
   onDiscardDraft: () => void;
   onAuthorClick?: () => void;
   onUpdateBlockedIps?: (blockedIps: string[]) => void;
+  isConfigReady?: boolean;
 }
 
 export const StudentStartForm: React.FC<StudentStartFormProps> = ({
@@ -33,6 +34,7 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
   onDiscardDraft,
   onAuthorClick,
   onUpdateBlockedIps,
+  isConfigReady = true,
 }) => {
   const calculatedMcCount =
     mcCount !== undefined
@@ -101,41 +103,65 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
     return isManuallyBlocked || isOverLimit;
   }, [clientIp, config.blockedIps, config.enableIpBlocking, config.maxSubmissionsPerIp, config.examDateRange, config.data2Url, examPeriodKey, isEffectiveExamActive, liveBlockedState]);
 
-  // Kiểm tra 1 lần duy nhất ngay khi mở ứng dụng xem SBD/IP này có bị chặn hay không
+  // 1. Lấy địa chỉ IP ngay khi mở trang để hiển thị SBD tức thì
   useEffect(() => {
     let isMounted = true;
-    fetchClientIp().then(async (ip) => {
+    fetchClientIp().then((ip) => {
       if (!isMounted) return;
       setClientIp(ip);
       setIsLoadingIp(false);
-
-      if (ip && config.data2Url && config.enableIpBlocking !== false) {
-        try {
-          const liveCheck = await checkLiveIpBlockedOnSheet(
-            config.data2Url,
-            ip,
-            config.examDateRange,
-            config.maxSubmissionsPerIp,
-            config.enableIpBlocking !== false
-          );
-          if (isMounted) {
-            setLiveBlockedState(liveCheck.isBlocked);
-            if (onUpdateBlockedIps) {
-              onUpdateBlockedIps(liveCheck.blockedList);
-            }
-            if (!liveCheck.isBlocked) {
-              // Giáo viên đã MỞ CHẶN trên data2: xóa sạch lịch sử JSON và bộ đếm cũ trên máy
-              clearIpHistoryAndDeviceEntries(ip);
-              setErrorMessage('');
-            }
-          }
-        } catch {}
-      }
     });
     return () => {
       isMounted = false;
     };
-  }, [config.data2Url, config.enableIpBlocking, config.examDateRange, config.maxSubmissionsPerIp, onUpdateBlockedIps]);
+  }, []);
+
+  // 2. Mỗi lần HS truy cập ứng dụng trên trình duyệt (chưa cần nhập thông tin):
+  // Nếu bật "Tự động chặn IP vi phạm", dò trong data2 xem IP hiện tại đã chặn hay chưa;
+  // nếu chưa thì đếm số lần đã làm, nếu >= số lần cho phép thì tự động ghi nhận "Chặn" vào data2!
+  useEffect(() => {
+    if (!isConfigReady || !clientIp) return;
+
+    if (config.enableIpBlocking === false) {
+      setLiveBlockedState(false);
+      setErrorMessage('');
+      return;
+    }
+
+    if (!config.data2Url || !config.data2Url.trim()) return;
+
+    let isMounted = true;
+    checkLiveIpBlockedOnSheet(
+      config.data2Url,
+      clientIp,
+      config.examDateRange,
+      config.maxSubmissionsPerIp,
+      true
+    )
+      .then((liveCheck) => {
+        if (!isMounted) return;
+        setLiveBlockedState(liveCheck.isBlocked);
+        if (onUpdateBlockedIps) {
+          onUpdateBlockedIps(liveCheck.blockedList);
+        }
+        if (!liveCheck.isBlocked) {
+          setErrorMessage('');
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    clientIp,
+    isConfigReady,
+    config.data2Url,
+    config.enableIpBlocking,
+    config.examDateRange,
+    config.maxSubmissionsPerIp,
+    onUpdateBlockedIps,
+  ]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,9 +219,6 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
           );
           return;
         } else {
-          // Giáo viên đã MỞ CHẶN trên Google Sheet thành công!
-          // Xóa sạch lịch sử JSON và bộ đếm cũ trên máy để học sinh tiếp tục làm bài
-          clearIpHistoryAndDeviceEntries(currentCheckIp);
           setErrorMessage('');
         }
       } catch (err) {
