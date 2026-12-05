@@ -937,11 +937,145 @@ export async function fetchSubmissionsFromData2(data2Url: string): Promise<Submi
   }
 }
 
+// Bộ nhớ đệm chống gửi trùng lệnh ghi "Chặn" liên tiếp trong thời gian ngắn (15 giây)
+const recentAutoBlockRequests = new Map<string, number>();
+
 /**
- * Kiểm tra trực tiếp tức thời với Google Sheet data2 xem địa chỉ IP này có đang bị Chặn hay không
- * NGUYÊN TẮC: Google Sheet data2 là nguồn quyết định cao nhất của Giáo viên!
- * - Nếu giáo viên đã BỎ CHẶN trên data2 (cột J là "Bỏ chặn", "Bình thường" hoặc xóa chữ "Chặn"), IP sẽ được mở ngay lập tức!
- * - Hệ thống TUYỆT ĐỐI KHÔNG tự động gửi lệnh chặn đè lên sheet khi giáo viên đã mở chặn.
+ * Đánh giá trạng thái chặn của 1 IP dựa trên dữ liệu đã tải từ data2:
+ * Khi bật "Tự động chặn IP vi phạm" (enableIpBlocking === true):
+ * 1. Dò trong data2 xem IP hiện tại đã bị chặn hay chưa (Cột J = "Chặn" hoặc Cột I có dấu Block).
+ * 2. Nếu CHƯA bị chặn: đếm số lần IP đó đã làm bài trong kỳ thi hiện tại (loại trừ các dòng đã được GV ghi rõ "Bỏ chặn" / "Mở chặn").
+ * 3. Nếu số lần đã làm >= số lần cho phép (maxSubmissionsPerIp):
+ *    -> Tự động ghi nhận trạng thái "Chặn" vào Google Sheets data2 (Cột J)!
+ *    -> Xóa sạch lịch sử JSON cục bộ của IP này để khi giáo viên mở chặn lần sau HS làm tiếp được ngay.
+ *    -> Đánh dấu IP bị chặn ngay lập tức.
+ */
+export async function evaluateAndAutoBlockIpFromSheetList(
+  data2Url: string,
+  list: SubmissionRecord[],
+  targetIp: string,
+  examDateRange?: string | null,
+  maxSubmissionsPerIp?: number,
+  enableIpBlocking = true
+): Promise<{
+  isBlocked: boolean;
+  blockedList: string[];
+  submissionCountOnSheet: number;
+  isOverLimit: boolean;
+  autoBlockedNow: boolean;
+}> {
+  const cleanTarget = extractCleanIp(targetIp);
+  if (!cleanTarget) {
+    return { isBlocked: false, blockedList: [], submissionCountOnSheet: 0, isOverLimit: false, autoBlockedNow: false };
+  }
+
+  // Danh sách chặn hiện có từ Google Sheet data2
+  const blockedList = extractBlockedIpsFromSubmissions(list, examDateRange);
+
+  // Nếu tính năng "Tự động chặn IP vi phạm" đang TẮT -> không đếm và không ghi trạng thái "Chặn"
+  if (enableIpBlocking === false) {
+    return {
+      isBlocked: false,
+      blockedList,
+      submissionCountOnSheet: 0,
+      isOverLimit: false,
+      autoBlockedNow: false,
+    };
+  }
+
+  // 1. Lọc tất cả các dòng bài làm của IP hiện tại trong kỳ kiểm tra hiện tại (D3)
+  const targetSubmissions = list.filter((s) => {
+    const sIp = extractCleanIp(s.ipAddress);
+    if (!sIp || sIp !== cleanTarget) return false;
+    if (examDateRange) {
+      const subTime = s.endTime || s.startTime || s.timestamp || 0;
+      if (!isDateWithinExamPeriod(subTime, examDateRange)) return false;
+    }
+    return true;
+  });
+
+  // 2. Bước 1: Dò trong data2 xem IP hiện tại đã bị chặn hay chưa & đếm số lần đã làm
+  let isAlreadyBlocked = false;
+  let hasExplicitUnblock = false;
+  let activeSubmissionCount = 0;
+
+  for (const s of targetSubmissions) {
+    const rawStatus = String(s.status || '').trim();
+    const rowUnblocked = hasUnblockKeyword(rawStatus) || hasUnblockKeyword(s.ipAddress);
+
+    if (rowUnblocked) {
+      // Dòng này được giáo viên ghi rõ "Bỏ chặn" / "Mở chặn" / "Bình thường" -> không tính chặn và không cộng vào số lần vi phạm
+      hasExplicitUnblock = true;
+      continue;
+    }
+
+    // Dòng bài làm chưa được bỏ chặn -> cộng vào số lần đã làm trong data2
+    activeSubmissionCount++;
+
+    if (
+      isStatusBlockedMarker(rawStatus) ||
+      hasBlockMarker(s.ipAddress) ||
+      s.isBlocked === true
+    ) {
+      isAlreadyBlocked = true;
+    }
+  }
+
+  const limit = Number(maxSubmissionsPerIp);
+  const hasLimit = !isNaN(limit) && limit > 0;
+  const isOverLimit = hasLimit && activeSubmissionCount >= limit;
+
+  let autoBlockedNow = false;
+  let finalIsBlocked = isAlreadyBlocked;
+
+  // 3. Bước 2: Nếu IP hiện tại CHƯA bị chặn trong data2, kiểm tra số lần đã làm >= số lần cho phép
+  //    -> Tự động ghi nhận trạng thái "Chặn" vào Google Sheets data2!
+  if (!isAlreadyBlocked && isOverLimit) {
+    finalIsBlocked = true;
+    autoBlockedNow = true;
+
+    if (data2Url && data2Url.trim()) {
+      const dedupKey = `${data2Url.trim()}__${cleanTarget}`;
+      const lastSentAt = recentAutoBlockRequests.get(dedupKey) || 0;
+      const now = Date.now();
+      if (now - lastSentAt > 15000) {
+        recentAutoBlockRequests.set(dedupKey, now);
+        try {
+          await sendIpBlockUpdateToSheet(data2Url, cleanTarget, true);
+        } catch (err) {
+          console.warn('Không thể ghi trạng thái Chặn lên data2:', err);
+        }
+      }
+    }
+  }
+
+  // Nếu bị chặn (đã chặn từ trước hoặc vừa ghi nhận chặn do quá số lần):
+  // Xóa sạch lịch sử JSON cục bộ của IP này để khi giáo viên mở chặn lần sau HS làm tiếp được ngay
+  if (finalIsBlocked) {
+    clearIpHistoryAndDeviceEntries(cleanTarget);
+  } else if (hasExplicitUnblock || targetSubmissions.length === 0) {
+    // Nếu giáo viên đã mở chặn hoặc đã xóa dữ liệu IP này trên data2 -> dọn sạch bộ đếm cục bộ
+    clearIpHistoryAndDeviceEntries(cleanTarget);
+  }
+
+  const cleanedBlockedList = finalIsBlocked
+    ? (blockedList.some((b) => extractCleanIp(b) === cleanTarget) ? blockedList : [...blockedList, cleanTarget])
+    : blockedList.filter((b) => extractCleanIp(b) !== cleanTarget);
+
+  return {
+    isBlocked: finalIsBlocked,
+    blockedList: cleanedBlockedList,
+    submissionCountOnSheet: activeSubmissionCount,
+    isOverLimit,
+    autoBlockedNow,
+  };
+}
+
+/**
+ * Kiểm tra trực tiếp tức thời với Google Sheet data2 xem địa chỉ IP này có đang bị Chặn hay không.
+ * Khi bật "Tự động chặn IP vi phạm":
+ * - Dò trong data2 xem IP hiện tại đã chặn hay chưa.
+ * - Nếu chưa chặn thì đếm số lần đã làm; nếu >= số lần cho phép thì ghi nhận trạng thái "Chặn" vào data2.
  */
 export async function checkLiveIpBlockedOnSheet(
   data2Url: string,
@@ -954,67 +1088,29 @@ export async function checkLiveIpBlockedOnSheet(
   blockedList: string[];
   submissionCountOnSheet: number;
   isOverLimit: boolean;
+  autoBlockedNow: boolean;
 }> {
-  if (!data2Url || !data2Url.trim() || !targetIp) {
-    return { isBlocked: false, blockedList: [], submissionCountOnSheet: 0, isOverLimit: false };
+  if (!data2Url || !data2Url.trim() || !targetIp || enableIpBlocking === false) {
+    return { isBlocked: false, blockedList: [], submissionCountOnSheet: 0, isOverLimit: false, autoBlockedNow: false };
   }
   const cleanTarget = extractCleanIp(targetIp);
-  if (!cleanTarget) return { isBlocked: false, blockedList: [], submissionCountOnSheet: 0, isOverLimit: false };
+  if (!cleanTarget) {
+    return { isBlocked: false, blockedList: [], submissionCountOnSheet: 0, isOverLimit: false, autoBlockedNow: false };
+  }
 
   try {
     const list = await fetchSubmissionsFromData2(data2Url);
-
-    // 1. Lọc tất cả bài nộp của IP này trong kỳ kiểm tra hiện tại (D3)
-    const targetSubmissions = list.filter((s) => {
-      const sIp = extractCleanIp(s.ipAddress);
-      if (!sIp || sIp !== cleanTarget) return false;
-      if (examDateRange) {
-        const subTime = s.endTime || s.startTime || s.timestamp || 0;
-        if (!isDateWithinExamPeriod(subTime, examDateRange)) return false;
-      }
-      return true;
-    });
-
-    const countOnSheet = targetSubmissions.length;
-    const limit = Number(maxSubmissionsPerIp);
-    const hasLimit = enableIpBlocking && !isNaN(limit) && limit > 0;
-    const isOverLimit = hasLimit && countOnSheet >= limit;
-
-    // 2. Danh sách chặn từ Google Sheet data2
-    const blockedList = extractBlockedIpsFromSubmissions(list, examDateRange);
-
-    // Kiểm tra xem IP này có hàng nào bị đánh dấu "Chặn" hay không
-    // QUAN TRỌNG: Nếu giáo viên đã "Bỏ chặn" / "Mở chặn" / đổi thành "Bình thường" hoặc xóa chữ "Chặn" ở cột J,
-    // thì isExplicitlyBlocked = false -> HỌC SINH ĐƯỢC PHÉP VÀO LÀM TIẾP!
-    let isExplicitlyBlocked = false;
-    for (const s of targetSubmissions) {
-      const rawStatus = String(s.status || '').trim();
-      if (hasUnblockKeyword(rawStatus) || hasUnblockKeyword(s.ipAddress)) {
-        // Có chỉ định mở chặn rõ ràng từ giáo viên
-        isExplicitlyBlocked = false;
-        break;
-      }
-      if (isStatusBlockedMarker(rawStatus) || hasBlockMarker(s.ipAddress) || (s.isBlocked === true && !hasUnblockKeyword(rawStatus))) {
-        isExplicitlyBlocked = true;
-      }
-    }
-
-    const finalIsBlocked = enableIpBlocking && isExplicitlyBlocked;
-
-    // Danh sách đã làm sạch cho IP này: nếu không bị chặn, loại bỏ khỏi blockedList
-    const cleanedBlockedList = finalIsBlocked
-      ? (blockedList.includes(cleanTarget) ? blockedList : [...blockedList, cleanTarget])
-      : blockedList.filter((b) => extractCleanIp(b) !== cleanTarget);
-
-    return {
-      isBlocked: finalIsBlocked,
-      blockedList: cleanedBlockedList,
-      submissionCountOnSheet: countOnSheet,
-      isOverLimit,
-    };
+    return await evaluateAndAutoBlockIpFromSheetList(
+      data2Url,
+      list,
+      cleanTarget,
+      examDateRange,
+      maxSubmissionsPerIp,
+      enableIpBlocking
+    );
   } catch (err) {
     console.warn('Lỗi kiểm tra trạng thái chặn trực tiếp trên Sheet:', err);
-    return { isBlocked: false, blockedList: [], submissionCountOnSheet: 0, isOverLimit: false };
+    return { isBlocked: false, blockedList: [], submissionCountOnSheet: 0, isOverLimit: false, autoBlockedNow: false };
   }
 }
 
