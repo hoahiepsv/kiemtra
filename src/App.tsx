@@ -56,6 +56,7 @@ import {
   updateSubmissionInHistory,
   clearIpHistoryAndDeviceEntries,
   sendIpBlockUpdateToSheet,
+  evaluateAndAutoBlockIpFromSheetList,
   clearAllExamData,
 } from './utils/syncService';
 import { checkEssayAnswerMatch } from './utils/gradeService';
@@ -130,6 +131,7 @@ export default function App() {
   });
   const [screen, setScreen] = useState<AppScreen>('start');
   const [isLoadingData1, setIsLoadingData1] = useState(false);
+  const [isData1Ready, setIsData1Ready] = useState<boolean>(() => !config.data1Url);
 
   // Student details & Exam State
   const [studentName, setStudentName] = useState('');
@@ -164,42 +166,64 @@ export default function App() {
   const [previewSubmission, setPreviewSubmission] = useState<SubmissionRecord | null>(null);
 
   // Tự động tải danh sách bài thi từ Google Sheets data2 khi khởi động ứng dụng
+  // Khi bật "Tự động chặn IP vi phạm": dò IP hiện tại trong data2, nếu chưa chặn thì đếm số lần đã làm,
+  // nếu >= số lần cho phép thì tự động ghi nhận trạng thái "Chặn" vào data2 ngay khi truy cập!
   useEffect(() => {
-    if (config.data2Url && config.data2Url.trim()) {
-      fetchSubmissionsFromData2(config.data2Url)
-        .then((sheetData) => {
-          if (Array.isArray(sheetData)) {
-            const updated = syncSubmissionsFromSheetToHistory(sheetData);
-            setHistoryList(updated);
+    if (!isData1Ready) return;
+    if (!config.data2Url || !config.data2Url.trim()) return;
 
-            // Tự động quét và đồng bộ các IP bị chặn từ Google Sheets data2:
-            // CHỈ tính những IP thực sự có trạng thái "Chặn" (Cột J = "Chặn" hoặc Cột I có dấu Block)
-            // Nếu Giáo viên đã BỎ CHẶN trên data2, IP sẽ tự động được xóa khỏi danh sách chặn!
-            const blockedFromSheet = extractBlockedIpsFromSubmissions(
+    let isMounted = true;
+    (async () => {
+      try {
+        const sheetData = await fetchSubmissionsFromData2(config.data2Url);
+        if (!isMounted || !Array.isArray(sheetData)) return;
+
+        const updated = syncSubmissionsFromSheetToHistory(sheetData);
+        setHistoryList(updated);
+
+        let finalBlockedList = Array.from(
+          new Set(
+            extractBlockedIpsFromSubmissions(sheetData, config.examDateRange)
+              .map(extractCleanIp)
+              .filter(Boolean)
+          )
+        );
+
+        // Nếu đang bật "Tự động chặn IP vi phạm": kiểm tra ngay IP hiện tại trên trình duyệt
+        if (config.enableIpBlocking !== false) {
+          const currentIp = await fetchClientIp();
+          if (isMounted && currentIp) {
+            const evalResult = await evaluateAndAutoBlockIpFromSheetList(
+              config.data2Url,
               sheetData,
-              config.examDateRange
+              currentIp,
+              config.examDateRange,
+              config.maxSubmissionsPerIp,
+              true
             );
-            const cleanBlockedFromSheet = Array.from(new Set(blockedFromSheet.map(extractCleanIp).filter(Boolean)));
-            setConfig((prev) => {
-              const nextConfig = { ...prev, blockedIps: cleanBlockedFromSheet };
-              localStorage.setItem('kiem_tra_thuong_xuyen_config', JSON.stringify(nextConfig));
-              return nextConfig;
-            });
-
-            // Nếu máy hiện tại không nằm trong danh sách chặn trên data2 -> xóa sạch bộ đếm cũ trên máy
-            fetchClientIp().then((currentIp) => {
-              if (currentIp) {
-                const cleanCurrent = extractCleanIp(currentIp);
-                if (cleanCurrent && !cleanBlockedFromSheet.includes(cleanCurrent)) {
-                  clearIpHistoryAndDeviceEntries(cleanCurrent);
-                }
-              }
-            }).catch(() => {});
+            finalBlockedList = Array.from(
+              new Set(evalResult.blockedList.map(extractCleanIp).filter(Boolean))
+            );
+            if (evalResult.isBlocked) {
+              setHistoryList(getSubmissionHistory());
+            }
           }
-        })
-        .catch(() => {});
-    }
-  }, [config.data2Url, config.examDateRange, config.maxSubmissionsPerIp, config.enableIpBlocking]);
+        }
+
+        if (isMounted) {
+          setConfig((prev) => {
+            const nextConfig = { ...prev, blockedIps: finalBlockedList };
+            localStorage.setItem('kiem_tra_thuong_xuyen_config', JSON.stringify(nextConfig));
+            return nextConfig;
+          });
+        }
+      } catch {}
+    })();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isData1Ready, config.data2Url, config.examDateRange, config.maxSubmissionsPerIp, config.enableIpBlocking]);
 
   const handleAuthorClick = () => {
     if (adminSession) {
@@ -329,6 +353,7 @@ export default function App() {
       // 1. Tải câu hỏi từ data1
       if (config.data1Url) {
         setIsLoadingData1(true);
+        setIsData1Ready(false);
         try {
           const result = await fetchQuestionsFromData1(config.data1Url);
           if (result && isMounted) {
@@ -346,8 +371,13 @@ export default function App() {
         } catch (e) {
           console.warn('Lỗi tải dữ liệu data1:', e);
         } finally {
-          if (isMounted) setIsLoadingData1(false);
+          if (isMounted) {
+            setIsLoadingData1(false);
+            setIsData1Ready(true);
+          }
         }
+      } else {
+        if (isMounted) setIsData1Ready(true);
       }
     }
 
@@ -967,6 +997,7 @@ export default function App() {
             onDiscardDraft={handleDiscardDraft}
             onAuthorClick={handleAuthorClick}
             onUpdateBlockedIps={handleUpdateBlockedIps}
+            isConfigReady={isData1Ready}
           />
         )}
 
