@@ -18,6 +18,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Eye,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { toPng } from 'html-to-image';
@@ -27,9 +28,12 @@ import {
   getSubmissionHistory,
   compareSubmissionsNewestFirst,
   parseSubmissionDateTime,
+  updateSubmissionInHistory,
+  sendSubmissionToData2,
 } from '../utils/syncService';
 import { formatExamDateTime, formatExamDuration } from '../utils/dateUtils';
 import { matchSearchQuery, autoRegradeAllSubmissions } from '../utils/gradeService';
+import { PdfReportModal, RegradeMeta } from './PdfReportModal';
 
 interface ClassExcelExportModalProps {
   isOpen: boolean;
@@ -51,6 +55,7 @@ export const ClassExcelExportModal: React.FC<ClassExcelExportModalProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingImage, setIsExportingImage] = useState(false);
   const [exportSuccessMessage, setExportSuccessMessage] = useState<string | null>(null);
+  const [selectedStudentForGrading, setSelectedStudentForGrading] = useState<SubmissionRecord | null>(null);
 
   // Sắp xếp cột linh hoạt: STT, Họ tên, Lớp, Tổng điểm, Xếp loại, Thời gian, Nộp lúc
   type SortField = 'stt' | 'name' | 'class' | 'score' | 'rank' | 'duration' | 'submittedAt';
@@ -96,8 +101,57 @@ export const ClassExcelExportModal: React.FC<ClassExcelExportModalProps> = ({
     if (isOpen) {
       loadSubmissions();
       setExportSuccessMessage(null);
+      setSelectedStudentForGrading(null);
     }
   }, [isOpen]);
+
+  // Cập nhật điểm sau khi giáo viên xem và chấm lại bài làm của học sinh
+  const handleUpdateGradedStudent = async (updated: SubmissionRecord, meta?: RegradeMeta) => {
+    setSelectedStudentForGrading(updated);
+
+    const targetName = String(updated.studentName || '').toLowerCase().trim();
+    const targetClass = String(updated.className || '').toLowerCase().trim();
+
+    setStudents((prev) => {
+      let foundIdx = -1;
+      if (updated.stt !== undefined && updated.stt !== null && Number(updated.stt) > 0) {
+        foundIdx = prev.findIndex((item) => Number(item.stt) === Number(updated.stt));
+      }
+      if (foundIdx === -1 && updated.endTime) {
+        foundIdx = prev.findIndex(
+          (item) =>
+            String(item.studentName || '').toLowerCase().trim() === targetName &&
+            String(item.className || '').toLowerCase().trim() === targetClass &&
+            item.endTime === updated.endTime
+        );
+      }
+      if (foundIdx === -1) {
+        foundIdx = prev.findIndex(
+          (item) =>
+            String(item.studentName || '').toLowerCase().trim() === targetName &&
+            String(item.className || '').toLowerCase().trim() === targetClass
+        );
+      }
+
+      if (foundIdx !== -1) {
+        const next = [...prev];
+        next[foundIdx] = updated;
+        return next;
+      }
+      return prev;
+    });
+
+    updateSubmissionInHistory(updated);
+
+    if (config.data2Url && config.data2Url.trim()) {
+      await sendSubmissionToData2(config.data2Url, updated, {
+        isUpdate: true,
+        targetOrderNumber: meta?.targetOrderNumber,
+        questionScore: meta?.questionScore,
+        isCorrect: meta?.isCorrect,
+      });
+    }
+  };
 
   // Lấy danh sách lớp học duy nhất
   const classList: string[] = Array.from(
@@ -480,7 +534,8 @@ export const ClassExcelExportModal: React.FC<ClassExcelExportModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-1 sm:p-4">
+    <>
+    <div className={`fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-1 sm:p-4 ${selectedStudentForGrading ? 'print:hidden' : ''}`}>
       <div className="bg-white rounded-2xl sm:rounded-3xl max-w-5xl w-full h-[96vh] sm:h-[92vh] max-h-[96vh] sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
         
         {/* HEADER MODAL */}
@@ -828,7 +883,15 @@ export const ClassExcelExportModal: React.FC<ClassExcelExportModalProps> = ({
                         {idx + 1}
                       </td>
                       <td className="p-2.5 font-bold text-slate-900">
-                        {s.studentName}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStudentForGrading(s)}
+                          className="group inline-flex items-center gap-1.5 text-left font-bold text-slate-900 hover:text-emerald-700 hover:underline decoration-emerald-500/70 underline-offset-2 transition-colors cursor-pointer"
+                          title="Bấm để xem bài làm và chấm lại điểm của học sinh"
+                        >
+                          <span>{s.studentName}</span>
+                          <Eye className="w-3.5 h-3.5 text-emerald-600 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+                        </button>
                       </td>
                       <td className="p-2.5 text-center font-bold text-slate-700 uppercase">
                         <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-[11px]">
@@ -1023,5 +1086,21 @@ export const ClassExcelExportModal: React.FC<ClassExcelExportModalProps> = ({
         </div>
       </div>
     </div>
+
+    {/* MODAL XEM & CHẤM LẠI BÀI LÀM KHI BẤM VÀO TÊN HỌC SINH */}
+    {selectedStudentForGrading && (
+      <PdfReportModal
+        isOpen={Boolean(selectedStudentForGrading)}
+        onClose={() => setSelectedStudentForGrading(null)}
+        submission={selectedStudentForGrading}
+        config={config}
+        questions={questions}
+        isTeacherMode={true}
+        submissionsList={sortedFilteredStudents}
+        onSelectSubmission={(sub) => setSelectedStudentForGrading(sub)}
+        onUpdateSubmission={handleUpdateGradedStudent}
+      />
+    )}
+    </>
   );
 };

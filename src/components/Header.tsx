@@ -1,5 +1,5 @@
 import React from 'react';
-import { Wifi, WifiOff, Code2, Bell, ShieldCheck } from 'lucide-react';
+import { Wifi, WifiOff, Bell, ShieldCheck, Award } from 'lucide-react';
 import { ExamConfig } from '../types';
 
 interface HeaderProps {
@@ -7,6 +7,7 @@ interface HeaderProps {
   isOnline: boolean;
   onOpenAppsScript?: () => void;
   onOpenAdmin?: () => void;
+  onOpenResultLookup?: () => void;
   onRequestPush: () => void;
   notificationsEnabled: boolean;
 }
@@ -15,6 +16,7 @@ export const Header: React.FC<HeaderProps> = ({
   config,
   isOnline,
   onOpenAdmin,
+  onOpenResultLookup,
   onRequestPush,
   notificationsEnabled,
 }) => {
@@ -92,6 +94,17 @@ export const Header: React.FC<HeaderProps> = ({
             </h1>
           </div>
         </div>
+
+        {onOpenResultLookup && (
+          <button
+            type="button"
+            onClick={onOpenResultLookup}
+            className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs sm:text-sm shadow-2xs transition-colors cursor-pointer"
+          >
+            <Award className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+            <span>Xem kết quả</span>
+          </button>
+        )}
       </div>
     </header>
   );

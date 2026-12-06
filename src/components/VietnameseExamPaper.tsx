@@ -53,6 +53,23 @@ export function scoreToVietnameseWords(score: number): string {
   return `${wholeStr} phẩy ${decimal} điểm`;
 }
 
+export function getTeacherRemark(totalScore: number, maxScore = 10): string {
+  const ratio = totalScore / (maxScore || 10);
+  if (ratio >= 0.9) {
+    return 'Em làm bài rất xuất sắc! Nắm vững toàn bộ kiến thức trọng tâm, tư duy logic nhanh và chính xác. Thầy/Cô rất khen ngợi em!';
+  }
+  if (ratio >= 0.8) {
+    return 'Bài làm rất tốt, hoàn thành đầy đủ các phần kiểm tra. Em hãy duy trì phong độ và rèn luyện thêm tính cẩn thận nhé!';
+  }
+  if (ratio >= 0.65) {
+    return 'Em có ý thức làm bài tốt, nắm được kiến thức cơ bản. Cần chú ý đọc kỹ yêu cầu đề bài và rèn thêm phần tính toán / tự luận.';
+  }
+  if (ratio >= 0.5) {
+    return 'Đã đạt yêu cầu bài kiểm tra. Em cần dành thêm thời gian ôn luyện lý thuyết và thực hành làm lại các câu bị sai.';
+  }
+  return 'Bài làm chưa đạt kết quả tốt. Em cần xem lại toàn bộ bài học, tích cực hỏi thầy/cô và làm bài bồi dưỡng để cải thiện điểm số.';
+}
+
 export const VietnameseExamPaper: React.FC<VietnameseExamPaperProps> = ({
   submission,
   config,
@@ -139,22 +156,10 @@ export const VietnameseExamPaper: React.FC<VietnameseExamPaperProps> = ({
   const totalQuestions = questionResults.length || questions.length || 1;
 
   // Teacher feedback based on score
-  const teacherRemark = React.useMemo(() => {
-    const ratio = submission.totalScore / (submission.maxScore || 10);
-    if (ratio >= 0.9) {
-      return 'Em làm bài rất xuất sắc! Nắm vững toàn bộ kiến thức trọng tâm, tư duy logic nhanh và chính xác. Thầy/Cô rất khen ngợi em!';
-    }
-    if (ratio >= 0.8) {
-      return 'Bài làm rất tốt, hoàn thành đầy đủ các phần kiểm tra. Em hãy duy trì phong độ và rèn luyện thêm tính cẩn thận nhé!';
-    }
-    if (ratio >= 0.65) {
-      return 'Em có ý thức làm bài tốt, nắm được kiến thức cơ bản. Cần chú ý đọc kỹ yêu cầu đề bài và rèn thêm phần tính toán / tự luận.';
-    }
-    if (ratio >= 0.5) {
-      return 'Đã đạt yêu cầu bài kiểm tra. Em cần dành thêm thời gian ôn luyện lý thuyết và thực hành làm lại các câu bị sai.';
-    }
-    return 'Bài làm chưa đạt kết quả tốt. Em cần xem lại toàn bộ bài học, tích cực hỏi thầy/cô và làm bài bồi dưỡng để cải thiện điểm số.';
-  }, [submission.totalScore, submission.maxScore]);
+  const teacherRemark = React.useMemo(
+    () => getTeacherRemark(submission.totalScore, submission.maxScore || 10),
+    [submission.totalScore, submission.maxScore]
+  );
 
   // Subject name formatted for teacher seal: "Giáo viên bộ môn {Môn} đã chấm"
   const subjectDisplay = React.useMemo(() => {

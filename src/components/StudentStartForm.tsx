@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Play, Clock, BookOpen, School, AlertCircle, Sparkles, RotateCcw, CheckCircle2, Globe, ShieldAlert } from 'lucide-react';
+import { Play, Clock, BookOpen, School, AlertCircle, Sparkles, RotateCcw, CheckCircle2, Globe, ShieldAlert, Award } from 'lucide-react';
 import { ExamConfig, DraftExam, Question } from '../types';
 import { fetchClientIp } from '../utils/ipService';
 import { formatStudentName, formatClassName } from '../utils/studentFormatting';
@@ -19,6 +19,7 @@ interface StudentStartFormProps {
   onDiscardDraft: () => void;
   onAuthorClick?: () => void;
   onUpdateBlockedIps?: (blockedIps: string[]) => void;
+  onOpenResultLookup?: () => void;
   isConfigReady?: boolean;
 }
 
@@ -34,6 +35,7 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
   onDiscardDraft,
   onAuthorClick,
   onUpdateBlockedIps,
+  onOpenResultLookup,
   isConfigReady = true,
 }) => {
   const calculatedMcCount =
@@ -327,6 +329,16 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
               ? `Chưa đến thời gian làm bài kiểm tra (Thời gian mở từ ngày: ${dateStatus.startDateFormatted}). Học sinh vui lòng quay lại sau!`
               : 'Hệ thống bài kiểm tra hiện đang tạm đóng. Học sinh vui lòng đợi giáo viên thông báo mở bài kiểm tra!'}
           </p>
+          {onOpenResultLookup && (
+            <button
+              type="button"
+              onClick={onOpenResultLookup}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-sm transition-all cursor-pointer"
+            >
+              <Award className="w-4 h-4" />
+              <span>Xem kết quả</span>
+            </button>
+          )}
           <div className="mt-8 pt-4 border-t border-slate-100 text-center text-[11px] text-slate-400">
             {config.schoolName} • Bản quyền: {config.copyrightText}
           </div>
@@ -347,13 +359,15 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
               </h2>
             </div>
 
-            <div className="bg-white/15 backdrop-blur-md rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 border border-white/20 text-right flex-shrink-0 flex items-center gap-1.5 sm:gap-2">
-              <Clock className="w-3.5 h-3.5 text-sky-200 flex-shrink-0" />
+            <div className="bg-gradient-to-br from-amber-300 via-yellow-300 to-amber-400 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 border-2 border-white/90 shadow-lg shadow-sky-950/30 text-right flex-shrink-0 flex items-center gap-2 sm:gap-2.5 ring-2 ring-amber-200/40">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-amber-950/10 flex items-center justify-center flex-shrink-0">
+                <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-amber-950 stroke-[2.5]" />
+              </div>
               <div>
-                <span className="text-[9px] uppercase tracking-wider text-sky-100 block font-medium leading-none">
+                <span className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-950/80 block font-extrabold leading-none mb-0.5">
                   Thời gian
                 </span>
-                <span className="text-xs sm:text-sm font-black text-white font-mono leading-tight">
+                <span className="text-base sm:text-xl font-black text-red-700 font-mono leading-none tracking-tight block">
                   {config.durationMinutes} phút
                 </span>
               </div>
@@ -361,21 +375,23 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
           </div>
         </div>
 
-        {/* Exam Information Chips - Thu gọn gọn gàng */}
+        {/* Exam Information Chips - Hiển thị đầy đủ nội dung, tự động xuống dòng */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 sm:p-4 bg-sky-50/50 border-b border-sky-100 text-xs">
-          <div className="flex items-center gap-2 bg-white px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-sky-100 shadow-2xs">
-            <BookOpen className="w-3.5 h-3.5 text-sky-600 flex-shrink-0" />
-            <div className="min-w-0">
-              <span className="text-slate-400 block text-[10px]">Môn học:</span>
-              <strong className="text-slate-800 text-xs truncate block">{config.subject}</strong>
+          <div className="flex items-start gap-2 bg-white px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl border border-sky-100 shadow-2xs">
+            <BookOpen className="w-3.5 h-3.5 text-sky-600 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <span className="text-slate-400 block text-[10px] leading-tight mb-0.5">Môn học:</span>
+              <strong className="text-slate-800 text-xs leading-snug whitespace-normal break-words block">
+                {config.subject}
+              </strong>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 bg-white px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-sky-100 shadow-2xs">
-            <Sparkles className="w-3.5 h-3.5 text-sky-600 flex-shrink-0" />
-            <div className="min-w-0">
-              <span className="text-slate-400 block text-[10px]">Cấu trúc:</span>
-              <strong className="text-slate-800 text-xs truncate block">
+          <div className="flex items-start gap-2 bg-white px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl border border-sky-100 shadow-2xs">
+            <Sparkles className="w-3.5 h-3.5 text-sky-600 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <span className="text-slate-400 block text-[10px] leading-tight mb-0.5">Cấu trúc:</span>
+              <strong className="text-slate-800 text-xs leading-snug whitespace-normal break-words block">
                 {[
                   calculatedMcCount > 0 ? `${calculatedMcCount} TN 4 lựa chọn` : null,
                   calculatedTfCount > 0 ? `${calculatedTfCount} Đúng/Sai` : null,
@@ -385,11 +401,13 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
             </div>
           </div>
 
-          <div className="col-span-2 sm:col-span-1 flex items-center gap-2 bg-white px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-sky-100 shadow-2xs">
-            <Clock className="w-3.5 h-3.5 text-sky-600 flex-shrink-0" />
-            <div className="min-w-0">
-              <span className="text-slate-400 block text-[10px]">Hình thức:</span>
-              <strong className="text-slate-800 text-xs truncate block">Tự động tính giờ & Lưu điểm</strong>
+          <div className="col-span-2 sm:col-span-1 flex items-start gap-2 bg-white px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl border border-sky-100 shadow-2xs">
+            <Clock className="w-3.5 h-3.5 text-sky-600 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <span className="text-slate-400 block text-[10px] leading-tight mb-0.5">Hình thức:</span>
+              <strong className="text-slate-800 text-xs leading-snug whitespace-normal break-words block">
+                Tự động tính giờ & Lưu điểm
+              </strong>
             </div>
           </div>
         </div>
@@ -507,6 +525,17 @@ export const StudentStartForm: React.FC<StudentStartFormProps> = ({
               </>
             )}
           </button>
+
+          {onOpenResultLookup && (
+            <button
+              type="button"
+              onClick={onOpenResultLookup}
+              className="w-full py-2.5 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors cursor-pointer"
+            >
+              <Award className="w-4 h-4 text-emerald-600" />
+              <span>Xem kết quả</span>
+            </button>
+          )}
         </form>
 
         {/* Footer info */}
