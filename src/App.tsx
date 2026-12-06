@@ -21,6 +21,7 @@ import { StudentReportExportModal } from './components/StudentReportExportModal'
 import { ClassExcelExportModal } from './components/ClassExcelExportModal';
 import { ExamEditorModal } from './components/ExamEditorModal';
 import { HistoryModal } from './components/HistoryModal';
+import { StudentResultLookupModal } from './components/StudentResultLookupModal';
 import {
   DEFAULT_EXAM_CONFIG,
   DEFAULT_QUESTIONS,
@@ -161,6 +162,7 @@ export default function App() {
   const [showExamEditorModal, setShowExamEditorModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showViolationWarningModal, setShowViolationWarningModal] = useState(false);
+  const [showResultLookupModal, setShowResultLookupModal] = useState(false);
   const [historyList, setHistoryList] = useState<SubmissionRecord[]>(() => getSubmissionHistory());
   const [isSyncingHistory, setIsSyncingHistory] = useState(false);
   const [previewSubmission, setPreviewSubmission] = useState<SubmissionRecord | null>(null);
@@ -980,6 +982,7 @@ export default function App() {
         config={config}
         isOnline={isOnline}
         onOpenAdmin={handleAuthorClick}
+        onOpenResultLookup={screen !== 'exam' ? () => setShowResultLookupModal(true) : undefined}
         onRequestPush={handleRequestPush}
         notificationsEnabled={notificationsEnabled}
       />
@@ -997,6 +1000,7 @@ export default function App() {
             onDiscardDraft={handleDiscardDraft}
             onAuthorClick={handleAuthorClick}
             onUpdateBlockedIps={handleUpdateBlockedIps}
+            onOpenResultLookup={() => setShowResultLookupModal(true)}
             isConfigReady={isData1Ready}
           />
         )}
@@ -1223,6 +1227,13 @@ export default function App() {
           }}
         />
       )}
+
+      {/* MODAL 2.5: Tra cứu & tải ảnh kết quả dành cho Học sinh (Họ tên + Lớp + IP) */}
+      <StudentResultLookupModal
+        isOpen={showResultLookupModal}
+        onClose={() => setShowResultLookupModal(false)}
+        config={config}
+      />
 
       {/* TRẠNG THÁI XOAY CHỜ CHẤM ĐIỂM KHI HỌC SINH NỘP BÀI */}
       {isSubmittingExam && (
